@@ -2,3 +2,6 @@ build/
 .vscode/
 examples/*
 !examples/lora_receiver/
+*.bin
+*.svg
+*.png

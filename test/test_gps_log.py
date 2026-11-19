@@ -45,6 +45,48 @@ with contextlib.redirect_stderr(io.StringIO()):
     records, warnings, complete = gps_log.decode(damaged, io.StringIO())
 assert records == 8 and warnings >= 2 and complete
 
+verified = io.StringIO()
+assert gps_log.parse_dump(io.BytesIO(raw), verified) == (9, 1)
+assert verified.getvalue() == target.getvalue()
+
+
+def strict_failure(data, message, prefix_records):
+    target = io.StringIO()
+    try:
+        gps_log.parse_dump(io.BytesIO(data), target)
+        raise AssertionError("Malformed log accepted as a complete session")
+    except ValueError as exc:
+        assert message in str(exc), str(exc)
+    assert len(target.getvalue().splitlines()) - 1 == prefix_records
+
+
+def edit_word(page_index, offset, value):
+    damaged = bytearray(raw)
+    start = page_index * 256
+    struct.pack_into("<I", damaged, start + offset, value)
+    struct.pack_into("<I", damaged, start + 252,
+                     zlib.crc32(damaged[start:start + 252]))
+    return damaged
+
+
+strict_failure(b"", "no valid completion footer", 0)
+strict_failure(raw[:4 * 256], "no valid completion footer", 9)
+strict_failure(raw[:4 * 256 + 7], "truncated page", 9)
+strict_failure(raw[256:], "header/version/sequence", 0)
+strict_failure(edit_word(2, 12, 99), "header/version/sequence", 4)
+strict_failure(edit_word(0, 8, 2), "header/version/sequence", 0)
+strict_failure(edit_word(2, 4, 1), "unexpected page type", 4)
+strict_failure(edit_word(2, 16, 0), "invalid record count", 4)
+strict_failure(edit_word(2, 16, 5), "invalid record count", 4)
+strict_failure(edit_word(4, 20, 10), "record/drop totals", 9)
+strict_failure(edit_word(4, 24, 0), "record/drop totals", 9)
+damaged = bytearray(raw)
+damaged[2 * 256 + 40] ^= 1
+strict_failure(damaged, "page CRC mismatch", 4)
+struct.pack_into("<I", damaged, 2 * 256 + 252, zlib.crc32(damaged[512:764]))
+strict_failure(damaged, "record CRC mismatch", 4)
+strict_failure(raw + b"OTHER LOG", "unexpected data after completion footer", 9)
+
 class FakeSerial:
     stream = b""
     writes = 0
@@ -80,6 +122,28 @@ with tempfile.TemporaryDirectory(dir="build") as directory:
     except FileExistsError:
         pass
     assert FakeSerial.writes == 1
+    # Support the same positional command style as the supplied flight tool.
+    cli_bin = Path(directory) / "cli.bin"
+    cli_csv = Path(directory) / "cli.csv"
+    with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+        gps_log.main(["download", "COM_TEST", str(cli_bin)])
+        gps_log.main(["parse", str(cli_bin), str(cli_csv)])
+    assert cli_bin.read_bytes() == raw
+    assert cli_csv.read_text() == verified.getvalue().replace("\r\n", "\n")
+    interrupted = Path(directory) / "interrupted.bin"
+    interrupted.write_bytes(raw[:4 * 256])
+    prefix = Path(directory) / "prefix.csv"
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            gps_log.main(["parse", str(interrupted), str(prefix)])
+            raise AssertionError("Interrupted strict parse returned success")
+        except SystemExit as exc:
+            assert exc.code == 1
+    assert len(prefix.read_text().splitlines()) == 10
+    recovered = Path(directory) / "recovered.csv"
+    with contextlib.redirect_stderr(io.StringIO()):
+        gps_log.main(["parse", str(interrupted), str(recovered), "--recover"])
+    assert len(recovered.read_text().splitlines()) == 10
     for index, stream in enumerate((b"LOG_DUMP REFUSED\r\n",
                                     gps_log.BANNER + b"D" + raw + b"X",
                                     gps_log.BANNER + b"D" + raw[:100])):
@@ -95,4 +159,5 @@ with tempfile.TemporaryDirectory(dir="build") as directory:
             assert partial.read_bytes() == raw
 print("GPS dump decoder tests passed: C wire format, signed fields, page/record "
       "CRC-32, CSV values, corrupt page recovery, interrupted session, serial "
-      "download framing/timeouts, partial preservation, overwrite refusal.")
+      "download framing/timeouts, partial preservation, overwrite refusal, "
+      "strict header/sequence/footer validation, download/parse CLI.")

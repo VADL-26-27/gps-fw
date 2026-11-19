@@ -29,5 +29,5 @@ make all
 # ./test/run.sh
 
 if "$DO_FLASH"; then
-    st-flash --reset write build/firmware.bin 0x08000000
+    make -B all && st-flash --reset write build/firmware.bin 0x08000000
 fi

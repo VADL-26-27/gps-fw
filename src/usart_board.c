@@ -29,7 +29,7 @@ static void hardwareUsart2Init(void) {
 }
 
 static void hardwareUart5Init(void) {
-  // STM32F413 UART5 RAK: PB13 TX and PB12 RX, alternate function 11.
+  // STM32F413 GNSS: PB13 TX and PB12 RX, alternate function 11.
   GPIOB->MODER &= ~((3U << (12 * 2)) | (3U << (13 * 2)));
   GPIOB->MODER |= (2U << (12 * 2)) | (2U << (13 * 2));
 
@@ -44,7 +44,7 @@ static void hardwareUart5Init(void) {
 }
 
 static void hardwareUsart1Init(void) {
-  // USART1 GNSS: PA9 TX and PA10 RX, alternate function 7.
+  // USART1 LoRa: PA9 TX and PA10 RX, alternate function 7.
   GPIOA->MODER &= ~((3U << (9 * 2)) | (3U << (10 * 2)));
   GPIOA->MODER |= (2U << (9 * 2)) | (2U << (10 * 2));
 
@@ -63,8 +63,8 @@ static void hardwareUsart1Init(void) {
 usart_t uart5 = {
     .regs = UART5,
     .irqn = UART5_IRQn,
-    .clock_hz = 38400U,
-    .baud_rate = 115200U,
+    .clock_hz = 25000000U,
+    .baud_rate = 38400U,
     .rx = &uart5_rx,
     .tx = &uart5_tx,
     .enable_clock = uart_5_enable_clock,

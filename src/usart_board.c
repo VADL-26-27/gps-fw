@@ -44,7 +44,7 @@ static void hardwareUart5Init(void) {
 }
 
 static void hardwareUsart1Init(void) {
-  // USART1 IMU: PA9 TX and PA10 RX, alternate function 7.
+  // USART1 GNSS: PA9 TX and PA10 RX, alternate function 7.
   GPIOA->MODER &= ~((3U << (9 * 2)) | (3U << (10 * 2)));
   GPIOA->MODER |= (2U << (9 * 2)) | (2U << (10 * 2));
 
@@ -59,10 +59,11 @@ static void hardwareUsart1Init(void) {
 }
 
 // The callback functions must be declared before these initializers.
+// This is used for GNSS
 usart_t uart5 = {
     .regs = UART5,
     .irqn = UART5_IRQn,
-    .clock_hz = 25000000U,
+    .clock_hz = 38400U,
     .baud_rate = 115200U,
     .rx = &uart5_rx,
     .tx = &uart5_tx,
@@ -81,6 +82,7 @@ usart_t uart2 = {
     .init_gpio = hardwareUsart2Init,
 };
 
+// This is used for LoRa
 usart_t uart1 = {
     .regs = USART1,
     .irqn = USART1_IRQn,

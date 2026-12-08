@@ -13,12 +13,12 @@ void timer2_init_1hz(void) {
   RCC->APB1RSTR |= RCC_APB1RSTR_TIM2RST;
   RCC->APB1RSTR &= ~RCC_APB1RSTR_TIM2RST;
 
-  /* Current hardwareInit: HSI=16 MHz, APB1 prescaler=1.
-   * Update rate = 16000000 / (15999 + 1) / (999 + 1) = 1 Hz.
+  /* Current hardwareInit: HSE=25MHz, APB1 prescaler=1.
+   * Update rate = 25000000 / (24999 + 1) / (999 + 1) = 1 Hz.
    * Recalculate these divisors if the timer input clock changes.
    */
-  TIM2->CR1 = TIM_CR1_URS | TIM_CR1_ARPE;
-  TIM2->PSC = 24999U;
+  TIM2->CR1 = TIM_CR1_URS | TIM_CR1_ARPE; // Update request source and Auto-reload preload enable
+  TIM2->PSC = 24999U; // prescaler
   TIM2->ARR = 999U;
   TIM2->EGR = TIM_EGR_UG; /* Load PSC/ARR before starting. */
   TIM2->SR = 0U;          /* Discard initialization update flags. */
@@ -27,7 +27,10 @@ void timer2_init_1hz(void) {
   timer2_pending = false;
   timer2_ticks = 0U;
   timer2_coalesced_tick_count = 0U;
-  TIM2->DIER = TIM_DIER_UIE;
+  TIM2->DIER = TIM_DIER_UIE; // Only the update interrupt is enabled
+  // "The update event is sent when the counter reaches the overflow (or 
+  // underflow when downcounting) and if the UDIS bit equals 0 in the TIMx_CR1 
+  // register" [ref. rm0430 pg 463]. UDIS = Update Disable [507]
   NVIC_ClearPendingIRQ(TIM2_IRQn);
   NVIC_SetPriority(TIM2_IRQn, 10U);
   NVIC_EnableIRQ(TIM2_IRQn);
@@ -35,7 +38,9 @@ void timer2_init_1hz(void) {
 }
 
 void TIM2_IRQHandler(void) {
-  if (TIM2->SR & TIM_SR_UIF) {
+  if (TIM2->SR & TIM_SR_UIF) { 
+    // If there is an Update interrupt flag, an update interrupt is pending
+    //
     TIM2->SR = 0U; /* TIM2 is dedicated to update interrupts. */
     ++timer2_ticks;
     if (timer2_pending) {
@@ -45,6 +50,10 @@ void TIM2_IRQHandler(void) {
   }
 }
 
+/*
+ * returns true if at least 1 tick of 1Hz TIM2 (1 s) has passed 
+ * since the last time this method returned true
+ */
 bool timer2_take_tick(void) {
   /* Atomically consume the flag so an ISR cannot set it between
    * a foreground read and clear. Multiple pending ticks coalesce.

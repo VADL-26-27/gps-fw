@@ -288,6 +288,9 @@ void spi_handle_rx_dma_irq(spi_t *port) {
   }
 }
 
+/*
+ *  non-blocking completion check for SPI1 DMA transfer
+ */
 void spi_poll(spi_t *port) {
   if (port == NULL)
     return;
@@ -308,10 +311,15 @@ void spi_poll(spi_t *port) {
     port->error = true;
     port->result = SPI_RESULT_FAILED;
   } else if (port->tx_dma_done && port->rx_dma_done &&
+            // both DMA tx,rx (stream 0 channel 3 and str 3 ch 3) are done (TCIF = 1)
              !(port->tx_dma->CR & DMA_SxCR_EN) &&
-             !(port->rx_dma->CR & DMA_SxCR_EN) && (sr & SPI_SR_TXE) &&
+             !(port->rx_dma->CR & DMA_SxCR_EN) &&
+            // EN clears itself when a stream finishes [ref. rm0430 pg.243]
+             (sr & SPI_SR_TXE) &&
+            // the SPI transmit buffer is empty (all bytes sent) [ref.939]
              !(sr & SPI_SR_BSY)) {
-    port->regs->CR2 &= ~(SPI_CR2_TXDMAEN | SPI_CR2_RXDMAEN);
+            // "SPI is not busy in communication or Tx buffer is not empty" [970]
+    port->regs->CR2 &= ~(SPI_CR2_TXDMAEN | SPI_CR2_RXDMAEN); // turn off SPI's DMA
     __DMB();
     port->result = SPI_RESULT_OK;
     port->busy = false;

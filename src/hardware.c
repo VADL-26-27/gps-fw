@@ -54,11 +54,13 @@ void clock_init_hse(void) {
 
 void hardwareInit(void) {
   // Enable clock
+  // NOTE: GPIOC is unused. remove?
   RCC->AHB1ENR |=
       RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_GPIOBEN | RCC_AHB1ENR_GPIOCEN;
   RCC->AHB1LPENR |= RCC_AHB1LPENR_GPIOALPEN | RCC_AHB1LPENR_GPIOBLPEN |
                     RCC_AHB1LPENR_GPIOCLPEN;
 
+  // This confirms that all RCC ENR bits have been flipped
   (void)RCC->AHB1ENR;
   (void)RCC->AHB1LPENR;
   clock_init_hse();

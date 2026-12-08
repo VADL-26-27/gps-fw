@@ -25,10 +25,10 @@ bool telemetry_tick(const gps_stream_t *stream, const gps_mailbox_t *latest,
     record->sequence = ++record_sequence;
     fillPayloads(record, rf);
     ++telemetry_stats.record_count;
-    GPIOA->BSRR = (1U << 16);
+    GPIOA->BSRR = (1U << 16); // status LED off
   } else {
     ++telemetry_stats.no_lock_count;
-    GPIOA->BSRR = (1U << 0);
+    GPIOA->BSRR = (1U << 0); // status LED on
   }
 
   if (!lora_is_ready()) {

@@ -24,6 +24,8 @@ volatile uint32_t
 static uint32_t gnss_rx_errors;
 static uint32_t gnss_rx_drops;
 
+bool gps_configured = false;
+
 static bool gnss_uart_fault(void) {
   if (gnss_rx_errors == uart1.rx_error_count &&
       gnss_rx_drops == uart1.rx_drop_count) {
@@ -52,11 +54,63 @@ static void poll_gnss(void) {
   gnss_uart_fault();
 }
 
+
+static bool configure_gps_over_uart(void)
+{
+  const uint8_t gps_UBX_ACK_ACK[10] = { 0xB5,0x62, 0x05, 0x01, 0x02, 0x00, 
+                                   0x06, 0x8A, 0x98, 0xC1};
+  
+  const uint8_t ubx_cfg_nav_pvt_ram[27] = {
+  0xB5, 0x62, 0x06, 0x8A, 0x13, 0x00, 0x00, 0x01, 0x00, 0x00,
+  0x02, 0x00, 0x74, 0x10, 0x00,
+  0x01, 0x00, 0x74, 0x10, 0x01,
+  0x07, 0x00, 0x91, 0x20, 0x01,
+  0x69, 0x00
+  };
+  
+  if (!usart_write(&uart1, ubx_cfg_nav_pvt_ram,
+                   sizeof(ubx_cfg_nav_pvt_ram))) {
+    return false;
+  }
+
+  uint32_t started = now_ms();
+  uint32_t matched = 0U;
+
+  while ((uint32_t)(now_ms() - started) < 1000U) {
+    uint8_t byte;
+
+    if (!usart_read(&uart1, &byte, 1U)) {
+      continue;  // Wait for another byte; interrupts keep running.
+    }
+
+    if (byte == gps_UBX_ACK_ACK[matched]) {
+      ++matched;
+
+      if (matched == sizeof(gps_UBX_ACK_ACK)) {
+        return true;
+      }
+    } else {
+      // This byte could be the start of a new ACK.
+      matched = (byte == gps_UBX_ACK_ACK[0]) ? 1U : 0U;
+    }
+  }
+
+  return false;  // No matching ACK within one second.
+}
+
+
 int main(void) {
   hardwareInit();
   board_usart_init();
   logging_control_init();
   board_spi_init();
+  delay_ms(200U); //replace with now_ms() fucntion?
+  while (!gps_configured) {
+    gps_configured = configure_gps_over_uart();
+    if (!gps_configured) {
+      delay_ms(500U);
+    }
+  }
   logger_init(&flash);
   gps_stream_init(&gnss);
   lora_init();

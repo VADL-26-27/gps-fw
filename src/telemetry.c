@@ -1,6 +1,6 @@
 #include "telemetry.h"
 #include "hardware.h"
-#include "lora.h"
+#include "serial_telemetry.h"
 #include <stddef.h>
 
 volatile telemetry_stats_t telemetry_stats;
@@ -46,7 +46,8 @@ bool telemetry_tick(const gps_stream_t *stream, const gps_mailbox_t *latest,
     *record = *latest;
     record->sequence = ++record_sequence;
 
-    /* RF payload: fix + record number. The radio adds its own CRC. */
+    /* LoRa payload: fix + record number. Still filled so LoRa output can be
+     * restored, but unused while output goes to serial. */
     rf->fix = record->fix;
     rf->sequence = record->sequence;
 
@@ -58,11 +59,11 @@ bool telemetry_tick(const gps_stream_t *stream, const gps_mailbox_t *latest,
     GPIOA->BSRR = (1U << 0); // status LED on
   }
 
-  if (!lora_is_ready()) {
-    ++telemetry_stats.skipped_radio_unready_count;
-  } else if (lora_tx_busy()) {
-    ++telemetry_stats.skipped_radio_busy_count;
-  } else if (!(have_fresh_fix ? transmit_packet(rf) : transmit_no_lock())) {
+  /* Output goes to the USART2 serial console (LoRa is not used). */
+  if (!serial_telemetry_ready()) {
+    ++telemetry_stats.skipped_output_unready_count;
+  } else if (!(have_fresh_fix ? serial_send_record(record)
+                              : serial_send_no_lock())) {
     ++telemetry_stats.tx_queue_failed_count;
   } else {
     ++telemetry_stats.tx_queued_count;

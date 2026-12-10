@@ -1,24 +1,25 @@
 #include "gps_stream.h"
 #include "hardware.h"
 #include "telemetry.h"
-#include "lora.h"
+#include "serial_telemetry.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 test_gpio_t test_gpioa;
-static bool radio_ready = true, radio_busy, queue_ok = true;
+/* Stand-ins for the USART2 serial output. output_ready = false acts like a
+ * LOG_DUMP owning the port; queue_ok = false like a full TX buffer. */
+static bool output_ready = true, queue_ok = true;
 static uint32_t send_calls;
 static uint32_t no_lock_calls;
-static gps_transmit_t last_sent;
-bool lora_is_ready(void) { return radio_ready; }
-bool lora_tx_busy(void) { return radio_busy; }
-bool transmit_packet(const gps_transmit_t *packet) {
+static gps_mailbox_t last_sent;
+bool serial_telemetry_ready(void) { return output_ready; }
+bool serial_send_record(const gps_mailbox_t *record) {
   ++send_calls;
-  last_sent = *packet;
+  last_sent = *record;
   return queue_ok;
 }
-bool transmit_no_lock(void) {
+bool serial_send_no_lock(void) {
   ++no_lock_calls;
   return queue_ok;
 }
@@ -213,18 +214,19 @@ static void test_tick(void) {
   assert(send_calls == 1 && telemetry_stats.record_count == 1);
   assert(telemetry_stats.tick_count == 2);
 
-  radio_busy = true;
+  /* While a dump owns USART2 the record is still made (and logged) but no
+   * line is queued. */
+  output_ready = false;
   frame(p, 1000);
   assert(feed(&s, &latest, p, sizeof(p), 2000) == 1);
   assert(telemetry_tick(&s, &latest, 2000, &record, &rf));
   assert(record.sequence == 2);
-  assert(telemetry_stats.skipped_radio_busy_count == 1 && send_calls == 1);
-  radio_busy = false; radio_ready = false;
+  assert(telemetry_stats.skipped_output_unready_count == 1 && send_calls == 1);
   frame(p, 1100);
   assert(feed(&s, &latest, p, sizeof(p), 3000) == 1);
   assert(telemetry_tick(&s, &latest, 3000, &record, &rf));
-  assert(record.sequence == 3 && telemetry_stats.skipped_radio_unready_count == 1);
-  radio_ready = true; queue_ok = false;
+  assert(record.sequence == 3 && telemetry_stats.skipped_output_unready_count == 2);
+  output_ready = true; queue_ok = false;
   frame(p, 1200);
   assert(feed(&s, &latest, p, sizeof(p), 4000) == 1);
   assert(telemetry_tick(&s, &latest, 4000, &record, &rf));
@@ -254,14 +256,13 @@ static void test_tick(void) {
   assert(memcmp(&record, &saved, sizeof(record)) == 0);
   assert(memcmp(&rf, &saved_rf, sizeof(rf)) == 0);
 
-  /* Status uses the same radio guards; busy/unready ticks never queue it. */
-  radio_busy = true;
+  /* No-lock uses the same output guard; it is never queued during a dump. */
+  output_ready = false;
   assert(!telemetry_tick(&s, &latest, 7500, &record, &rf));
-  assert(no_lock_calls == 3 && telemetry_stats.skipped_radio_busy_count == 2);
-  radio_busy = false; radio_ready = false;
+  assert(no_lock_calls == 3 && telemetry_stats.skipped_output_unready_count == 3);
   assert(!telemetry_tick(&s, &latest, 8500, &record, &rf));
-  assert(no_lock_calls == 3 && telemetry_stats.skipped_radio_unready_count == 2);
-  radio_ready = true; queue_ok = false;
+  assert(no_lock_calls == 3 && telemetry_stats.skipped_output_unready_count == 4);
+  output_ready = true; queue_ok = false;
   assert(!telemetry_tick(&s, &latest, 9500, &record, &rf));
   assert(no_lock_calls == 4 && telemetry_stats.tx_queue_failed_count == 2);
   queue_ok = true;
@@ -303,7 +304,7 @@ int main(void) {
   test_stream();
   test_tick();
   puts("Pipeline tests passed: framing, byte loss/insertion, other UBX messages, "
-       "freshness, fix loss, one record per new epoch, sequences, RF payload, radio "
-       "skips, paced no-lock status without log records, UART faults, lock "
-       "recovery.");
+       "freshness, fix loss, one record per new epoch, sequences, RF payload, serial "
+       "output skips, paced no-lock status without log records, UART faults, "
+       "CFG ACK/NAK, NAV-PVT count, lock recovery.");
 }

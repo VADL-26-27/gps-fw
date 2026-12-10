@@ -8,10 +8,9 @@ typedef struct {
   uint32_t record_count;
   uint32_t skipped_no_fix_count;
   uint32_t skipped_stale_count;
-  uint32_t skipped_radio_busy_count;
-  uint32_t skipped_radio_unready_count;
-  uint32_t tx_queue_failed_count;
-  uint32_t tx_queued_count;
+  uint32_t skipped_output_unready_count; /* USART2 owned by a LOG_DUMP */
+  uint32_t tx_queue_failed_count;        /* USART2 TX buffer full */
+  uint32_t tx_queued_count;              /* lines queued: records + no-lock */
   uint32_t no_lock_count; /* Ticks with absent, unusable or stale GNSS. */
   uint32_t no_lock_tx_queued_count;
 } telemetry_stats_t;
@@ -23,11 +22,12 @@ extern volatile telemetry_stats_t telemetry_stats;
 
 /* Call on every main-loop pass, after the GNSS bytes have been fed.
  * Acts once per new GNSS epoch (latest->sequence changed): with a fresh usable
- * fix it takes a snapshot, attempts an RF send and returns true; record/rf then
- * hold the new snapshot, ready for logging regardless of whether RF was queued.
+ * fix it takes a snapshot, queues a GPS line on the USART2 serial console and
+ * returns true; record/rf then hold the new snapshot, ready for logging
+ * regardless of whether the line could be queued.
  * A new epoch that is not usable (e.g. discarded after a UART fault), and any
  * call while the fix is not fresh, takes the no-lock path instead, at most once
- * per NO_LOCK_INTERVAL_MS: it attempts a NO LOCK FOUND transmission, turns the
+ * per NO_LOCK_INTERVAL_MS: it queues a NO LOCK FOUND line, turns the
  * status LED on and returns false, leaving both outputs unchanged so main never
  * logs a stale/no-lock record. All other calls do nothing and return false.
  * record->sequence numbers the snapshots (from 1); it replaces the GNSS epoch

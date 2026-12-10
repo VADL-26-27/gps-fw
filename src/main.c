@@ -4,7 +4,6 @@
 #include "spi_board.h"
 #include "gps.h"
 #include "gps_stream.h"
-#include "lora.h"
 #include "telemetry.h"
 #include "logging_control.h"
 #include "log.h"
@@ -12,8 +11,9 @@
 
 /* GNSS (UBX NAV-PVT): UART5, PB13 TX, PB12 RX, 38400 8N1.
  * LoRa RAK (RUI3 AT firmware): USART1, PA9 TX, PA10 RX, 115200 8N1.
- * USART2 console: PA2 TX, PA3 RX, 115200 8N1.
- * Radio P2P: 915 MHz, SF12, BW125, CR4/8, preamble 8, 22 dBm.
+ *   Currently disabled; see main().
+ * USART2 console: PA2 TX, PA3 RX, 115200 8N1. Logging commands and the
+ *   GPS / NO LOCK FOUND telemetry lines (format in serial_telemetry.h).
  */
 gps_stream_t gnss;
 gps_transmit_t rfPacket;
@@ -153,17 +153,19 @@ int main(void) {
   board_spi_init();
   logger_init(&flash);
   gps_stream_init(&gnss);
-  lora_init();
+  /* LoRa disabled: telemetry goes to the USART2 serial console instead.
+   * To restore it, call lora_init() here and lora_poll() in the loop, and
+   * send through lora.h in telemetry_tick(). */
 
   /* GNSS outputs at 1 Hz. Each new fresh, usable epoch is logged to SPI flash
-   * and offered to LoRa; without one, NO LOCK FOUND is offered once per second.
+   * and printed as a GPS line on USART2; without one, NO LOCK FOUND is printed
+   * once per second.
    */
   while (1) {
     spi_poll(&spi1);
     flash_poll(&flash);
     logger_poll();
     logging_control_poll();
-    lora_poll();
 
     configure_gnss();
     poll_gnss();

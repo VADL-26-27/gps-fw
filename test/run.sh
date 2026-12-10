@@ -23,6 +23,9 @@ run_test test_gps_validation gcc -std=c11 -Iinc \
 run_test test_pipeline gcc -std=c11 -Itest/telemetry-test-include -Iinc \
     src/gps.c src/gps_stream.c src/telemetry.c test/test_pipeline.c
 
+run_test test_serial_telemetry gcc -std=c11 -Itest/lora-test-include -Iinc \
+    src/serial_telemetry.c test/test_serial_telemetry.c
+
 run_test test_lora gcc -std=c11 -Itest/lora-test-include -Iinc \
     src/lora.c test/test_lora.c
 

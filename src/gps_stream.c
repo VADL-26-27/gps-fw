@@ -30,6 +30,12 @@ static bool checksum_valid(const uint8_t *packet) {
   return packet[98] == a && packet[99] == b;
 }
 
+/* Feeds one byte from the GNSS UART. Returns true only on the byte that
+ * completes a new NAV-PVT epoch (valid checksum, 3D fix, gnssFixOK, sane
+ * lat/lon, iTOW different from the previous fix); that fix has then been
+ * written to *mailbox and mailbox->sequence incremented. Returns false for all
+ * other bytes, invalid or duplicate fixes, and other UBX messages.
+ */
 bool gps_stream_feed(gps_stream_t *stream, uint8_t byte, uint32_t now,
                      gps_mailbox_t *mailbox) {
   if (stream == NULL || mailbox == NULL) {

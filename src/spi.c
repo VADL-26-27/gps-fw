@@ -288,8 +288,10 @@ void spi_handle_rx_dma_irq(spi_t *port) {
   }
 }
 
-/*
- *  non-blocking completion check for SPI1 DMA transfer
+/* Main-loop only. Non-blocking completion check for the in-flight DMA
+ * transfer: sets result to OK and clears busy on success, or marks the port
+ * failed on an SPI/DMA error or after SPI_TRANSFER_TIMEOUT_MS. If a previous
+ * call marked an error, runs spi_recover() instead (may busy-wait ~20 ms).
  */
 void spi_poll(spi_t *port) {
   if (port == NULL)

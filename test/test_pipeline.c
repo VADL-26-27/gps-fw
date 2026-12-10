@@ -1,10 +1,12 @@
 #include "gps_stream.h"
+#include "hardware.h"
 #include "telemetry.h"
 #include "lora.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+test_gpio_t test_gpioa;
 static bool radio_ready = true, radio_busy, queue_ok = true;
 static uint32_t send_calls;
 static uint32_t no_lock_calls;
@@ -138,44 +140,69 @@ static void test_tick(void) {
   gps_stream_init(&s);
   gps_mailbox_t latest = {0}, record = {0};
   gps_transmit_t rf = {0};
+  /* No fix since boot: no-lock waits for NO_LOCK_INTERVAL_MS, then repeats at it. */
   assert(!telemetry_tick(&s, &latest, 0, &record, &rf));
+  assert(no_lock_calls == 0 && telemetry_stats.tick_count == 0);
+  assert(!telemetry_tick(&s, &latest, 1000, &record, &rf));
   assert(telemetry_stats.skipped_no_fix_count == 1 && send_calls == 0);
   assert(no_lock_calls == 1 && telemetry_stats.no_lock_tx_queued_count == 1);
   assert(telemetry_stats.record_count == 0); /* No flash record without lock. */
+  assert(!telemetry_tick(&s, &latest, 1999, &record, &rf));
+  assert(no_lock_calls == 1 && telemetry_stats.tick_count == 1);
+
   uint8_t p[PACKET_SIZE];
-  /* Ten GNSS epochs create only one record when the 1 Hz tick is handled. */
+  /* Several epochs between calls still produce one record for the latest. */
   for (unsigned i = 0; i < 10; ++i) {
     frame(p, i * 100U);
-    assert(feed(&s, &latest, p, sizeof(p), i * 100U) == 1);
+    assert(feed(&s, &latest, p, sizeof(p), 1000U + i * 100U) == 1);
   }
   assert(latest.sequence == 10 && telemetry_stats.record_count == 0);
-  assert(telemetry_tick(&s, &latest, 1000, &record, &rf));
+  assert(telemetry_tick(&s, &latest, 1950, &record, &rf));
   assert(record.sequence == 1 && latest.sequence == 10);
-  assert(record.crc == calc_crc(&record));
   assert(rf.sequence == 1 && last_sent.sequence == 1);
   assert(rf.fix.i_tow_ms == 900 && send_calls == 1);
+  /* The RF payload carries exactly the record's fix. */
+  assert(memcmp(&rf.fix, &record.fix, sizeof(rf.fix)) == 0);
+  assert(memcmp(&rf.fix, &latest.fix, sizeof(rf.fix)) == 0);
+  /* The same epoch is acted on only once. */
+  assert(!telemetry_tick(&s, &latest, 1960, &record, &rf));
+  assert(send_calls == 1 && telemetry_stats.record_count == 1);
+  assert(telemetry_stats.tick_count == 2);
 
   radio_busy = true;
-  assert(telemetry_tick(&s, &latest, 1100, &record, &rf));
-  assert(record.sequence == 2 && record.crc == calc_crc(&record));
+  frame(p, 1000);
+  assert(feed(&s, &latest, p, sizeof(p), 2000) == 1);
+  assert(telemetry_tick(&s, &latest, 2000, &record, &rf));
+  assert(record.sequence == 2);
   assert(telemetry_stats.skipped_radio_busy_count == 1 && send_calls == 1);
   radio_busy = false; radio_ready = false;
-  assert(telemetry_tick(&s, &latest, 1200, &record, &rf));
+  frame(p, 1100);
+  assert(feed(&s, &latest, p, sizeof(p), 3000) == 1);
+  assert(telemetry_tick(&s, &latest, 3000, &record, &rf));
   assert(record.sequence == 3 && telemetry_stats.skipped_radio_unready_count == 1);
   radio_ready = true; queue_ok = false;
-  assert(telemetry_tick(&s, &latest, 1300, &record, &rf));
+  frame(p, 1200);
+  assert(feed(&s, &latest, p, sizeof(p), 4000) == 1);
+  assert(telemetry_tick(&s, &latest, 4000, &record, &rf));
   assert(record.sequence == 4 && telemetry_stats.tx_queue_failed_count == 1);
   queue_ok = true;
 
+  /* No new epoch: still fresh just before the age limit, stale at it. */
   gps_mailbox_t saved = record;
   gps_transmit_t saved_rf = rf;
-  assert(!telemetry_tick(&s, &latest, 900 + GPS_FIX_MAX_AGE_MS, &record, &rf));
-  assert(telemetry_stats.skipped_stale_count == 1);
+  assert(!telemetry_tick(&s, &latest, 4000 + GPS_FIX_MAX_AGE_MS - 1U, &record, &rf));
+  assert(no_lock_calls == 1 && telemetry_stats.skipped_stale_count == 0);
+  assert(!telemetry_tick(&s, &latest, 4000 + GPS_FIX_MAX_AGE_MS, &record, &rf));
+  assert(telemetry_stats.skipped_stale_count == 1 && no_lock_calls == 2);
   assert(memcmp(&record, &saved, sizeof(record)) == 0);
   assert(memcmp(&rf, &saved_rf, sizeof(rf)) == 0);
-  frame(p, 1000); p[26] = 0; checksum(p);
-  feed(&s, &latest, p, sizeof(p), 1400);
-  assert(!telemetry_tick(&s, &latest, 1401, &record, &rf));
+  /* An unusable NAV-PVT is not a new epoch; no-lock keeps its 1 s pacing. */
+  frame(p, 1300); p[26] = 0; checksum(p);
+  feed(&s, &latest, p, sizeof(p), 5600);
+  assert(latest.sequence == 13);
+  assert(!telemetry_tick(&s, &latest, 5601, &record, &rf));
+  assert(telemetry_stats.skipped_no_fix_count == 1 && no_lock_calls == 2);
+  assert(!telemetry_tick(&s, &latest, 6500, &record, &rf));
   assert(telemetry_stats.skipped_no_fix_count == 2);
   assert(telemetry_stats.record_count == 4 && telemetry_stats.tx_queued_count == 4);
   assert(no_lock_calls == 3 && telemetry_stats.no_lock_count == 3);
@@ -185,34 +212,54 @@ static void test_tick(void) {
 
   /* Status uses the same radio guards; busy/unready ticks never queue it. */
   radio_busy = true;
-  assert(!telemetry_tick(&s, &latest, 1500, &record, &rf));
+  assert(!telemetry_tick(&s, &latest, 7500, &record, &rf));
   assert(no_lock_calls == 3 && telemetry_stats.skipped_radio_busy_count == 2);
   radio_busy = false; radio_ready = false;
-  assert(!telemetry_tick(&s, &latest, 1600, &record, &rf));
+  assert(!telemetry_tick(&s, &latest, 8500, &record, &rf));
   assert(no_lock_calls == 3 && telemetry_stats.skipped_radio_unready_count == 2);
   radio_ready = true; queue_ok = false;
-  assert(!telemetry_tick(&s, &latest, 1700, &record, &rf));
+  assert(!telemetry_tick(&s, &latest, 9500, &record, &rf));
   assert(no_lock_calls == 4 && telemetry_stats.tx_queue_failed_count == 2);
   queue_ok = true;
-  assert(!telemetry_tick(&s, &latest, 1800, &record, &rf));
+  assert(!telemetry_tick(&s, &latest, 10500, &record, &rf));
   assert(no_lock_calls == 5 && telemetry_stats.no_lock_tx_queued_count == 4);
   assert(telemetry_stats.record_count == 4);
   assert(memcmp(&record, &saved, sizeof(record)) == 0);
   assert(memcmp(&rf, &saved_rf, sizeof(rf)) == 0);
 
-  /* Reacquiring lock switches back to GPS without counting status as records. */
-  frame(p, 1100);
-  assert(feed(&s, &latest, p, sizeof(p), 1900) == 1);
-  assert(telemetry_tick(&s, &latest, 1901, &record, &rf));
-  assert(record.sequence == 5 && record.crc == calc_crc(&record));
-  assert(last_sent.fix.i_tow_ms == 1100 && last_sent.sequence == 5);
+  /* Reacquiring lock switches back to GPS at once, without waiting for pacing. */
+  frame(p, 1400);
+  assert(feed(&s, &latest, p, sizeof(p), 10600) == 1);
+  assert(telemetry_tick(&s, &latest, 10601, &record, &rf));
+  assert(record.sequence == 5);
+  assert(last_sent.fix.i_tow_ms == 1400 && last_sent.sequence == 5);
   assert(telemetry_stats.record_count == 5 && no_lock_calls == 5);
+
+  /* A UART fault in the same batch as a new epoch: reported once as no-lock
+   * straight away, then not retried. */
+  frame(p, 1500);
+  assert(feed(&s, &latest, p, sizeof(p), 11600) == 1);
+  gps_stream_reset(&s);
+  assert(!telemetry_tick(&s, &latest, 11601, &record, &rf));
+  assert(no_lock_calls == 6 && telemetry_stats.record_count == 5);
+  assert(!telemetry_tick(&s, &latest, 11602, &record, &rf));
+  assert(no_lock_calls == 6);
+
+  /* A UART fault between epochs reports no-lock on the next allowed call. */
+  frame(p, 1600);
+  assert(feed(&s, &latest, p, sizeof(p), 12600) == 1);
+  assert(telemetry_tick(&s, &latest, 12601, &record, &rf));
+  assert(record.sequence == 6 && no_lock_calls == 6);
+  gps_stream_reset(&s);
+  assert(!telemetry_tick(&s, &latest, 12650, &record, &rf));
+  assert(no_lock_calls == 7);
 }
 
 int main(void) {
   test_stream();
   test_tick();
   puts("Pipeline tests passed: framing, byte loss/insertion, other UBX messages, "
-       "freshness, fix loss, 1 Hz snapshots, sequences, CRC, radio skips, "
-       "no-lock status without log records, lock recovery.");
+       "freshness, fix loss, one record per new epoch, sequences, RF payload, radio "
+       "skips, paced no-lock status without log records, UART faults, lock "
+       "recovery.");
 }

@@ -109,11 +109,6 @@ static void test_crc(void) {
     assert(calc_crc(&box) != 0x7B0BE0DEU);
     bytes[i] ^= 1;
   }
-  gps_transmit_t rf = {0};
-  fillPayloads(&box, &rf);
-  assert(box.crc == 0x7B0BE0DEU);
-  assert(memcmp(&box.fix, &rf.fix, sizeof(rf.fix)) == 0);
-  assert(rf.sequence == box.sequence);
   assert(calc_crc(NULL) == 0);
 }
 

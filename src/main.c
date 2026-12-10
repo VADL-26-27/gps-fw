@@ -8,8 +8,10 @@
 #include "telemetry.h"
 #include "logging_control.h"
 #include "log.h"
+#include <stdbool.h>
 
-/* RUI3 AT firmware. UART5: PB13 TX, PB12 RX, 115200 8N1.
+/* GNSS (UBX NAV-PVT): UART5, PB13 TX, PB12 RX, 38400 8N1.
+ * LoRa RAK (RUI3 AT firmware): USART1, PA9 TX, PA10 RX, 115200 8N1.
  * USART2 console: PA2 TX, PA3 RX, 115200 8N1.
  * Radio P2P: 915 MHz, SF12, BW125, CR4/8, preamble 8, 22 dBm.
  */
@@ -17,7 +19,7 @@ gps_stream_t gnss;
 gps_transmit_t rfPacket;
 gps_mailbox_t currFix;
 gps_mailbox_t
-    logPacket; /* Stable 1 Hz snapshot until the next prepared record. */
+    logPacket; /* Last snapshot; unchanged until the next new usable epoch. */
 volatile uint32_t gnss_uart_fault_count;
 volatile uint32_t
     logging_sample_count; /* Successfully queued snapshots; not flash writes. */
@@ -25,23 +27,28 @@ static uint32_t gnss_rx_errors;
 static uint32_t gnss_rx_drops;
 
 static bool gnss_uart_fault(void) {
-  if (gnss_rx_errors == uart1.rx_error_count &&
-      gnss_rx_drops == uart1.rx_drop_count) {
+  if (gnss_rx_errors == uart5.rx_error_count &&
+      gnss_rx_drops == uart5.rx_drop_count) {
     return false;
   }
-  gnss_rx_errors = uart1.rx_error_count;
-  gnss_rx_drops = uart1.rx_drop_count;
+  gnss_rx_errors = uart5.rx_error_count;
+  gnss_rx_drops = uart5.rx_drop_count;
   ++gnss_uart_fault_count;
   gps_stream_reset(&gnss);
   return true;
 }
 
+/* Reads up to BUFFER_SIZE bytes from the UART5 RX ring buffer (non-blocking)
+ * and feeds them to the GNSS parser, which updates currFix on each new epoch.
+ * If a UART fault occurred since the last call, the bytes read in this call
+ * are dropped instead of parsed.
+ */
 static void poll_gnss(void) {
   uint8_t byte;
   bool discard = gnss_uart_fault();
   /* A bounded amount of work lets radio replies and SPI continue running. */
   for (uint32_t budget = BUFFER_SIZE; budget != 0U; --budget) {
-    if (!usart_read(&uart1, &byte, 1U)) {
+    if (!usart_read(&uart5, &byte, 1U)) {
       break;
     }
     if (!discard) {
@@ -61,7 +68,9 @@ int main(void) {
   gps_stream_init(&gnss);
   lora_init();
 
-  // Q43 GNSS Module has default output rate of 10 Hz, we will use that
+  /* GNSS outputs at 1 Hz. Each new fresh, usable epoch is logged to SPI flash
+   * and offered to LoRa; without one, NO LOCK FOUND is offered once per second.
+   */
   while (1) {
     spi_poll(&spi1);
     flash_poll(&flash);
@@ -71,8 +80,7 @@ int main(void) {
 
     poll_gnss();
 
-    if (timer2_take_tick() &&
-        telemetry_tick(&gnss, &currFix, now_ms(), &logPacket, &rfPacket)) {
+    if (telemetry_tick(&gnss, &currFix, now_ms(), &logPacket, &rfPacket)) {
       if (logging_enabled && logger_enqueue(&logPacket)) {
         ++logging_sample_count;
       }

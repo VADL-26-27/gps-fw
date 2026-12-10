@@ -65,7 +65,6 @@ void hardwareInit(void) {
   (void)RCC->AHB1LPENR;
   clock_init_hse();
   timer_init();
-  timer2_init_1hz();
   // -- LED --
   ledInit();
 }

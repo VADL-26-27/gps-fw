@@ -19,7 +19,7 @@ typedef enum {
 } lora_tx_status_t;
 
 /* Call after board_usart_init(). Resets/reconfigures the RAK asynchronously.
- * Call these functions only from the main loop; this module owns UART5 RX.
+ * Call these functions only from the main loop; this module owns USART1 RX.
  */
 void lora_init(void);
 void lora_poll(void);

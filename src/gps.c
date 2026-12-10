@@ -192,14 +192,3 @@ uint32_t calc_crc(const gps_mailbox_t *mailbox) {
   }
   return crc ^ 0xFFFFFFFFU;
 }
-
-void fillPayloads(gps_mailbox_t *mailbox, gps_transmit_t *rf) {
-  if (mailbox == NULL || rf == NULL) {
-    return;
-  }
-
-  mailbox->crc = calc_crc(mailbox);
-
-  memcpy(&rf->fix, &mailbox->fix, sizeof(rf->fix));
-  memcpy(&rf->sequence, &mailbox->sequence, sizeof(rf->sequence));
-}

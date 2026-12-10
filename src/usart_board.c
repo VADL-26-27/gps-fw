@@ -29,7 +29,7 @@ static void hardwareUsart2Init(void) {
 }
 
 static void hardwareUart5Init(void) {
-  // STM32F413 GNSS: PB13 TX and PB12 RX, alternate function 11.
+  // UART5 GNSS: PB13 TX and PB12 RX, alternate function 11.
   GPIOB->MODER &= ~((3U << (12 * 2)) | (3U << (13 * 2)));
   GPIOB->MODER |= (2U << (12 * 2)) | (2U << (13 * 2));
 

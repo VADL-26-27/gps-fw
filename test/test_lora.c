@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-usart_t uart5;
+usart_t uart1;
 static uint32_t clock_ms, sent_count, rx_read, rx_length;
 static uint8_t received[4096];
 static char sent[256];
@@ -13,7 +13,7 @@ static bool allow_queue = true, error_on_last_byte;
 
 uint32_t now_ms(void) { return clock_ms; }
 bool usart_write(usart_t *port, const uint8_t *data, uint32_t len) {
-  assert(port == &uart5);
+  assert(port == &uart1);
   if (!allow_queue) return false;
   assert(len < sizeof(sent));
   memcpy(sent, data, len);
@@ -22,11 +22,11 @@ bool usart_write(usart_t *port, const uint8_t *data, uint32_t len) {
   return true;
 }
 bool usart_read(usart_t *port, uint8_t *data, uint32_t len) {
-  assert(port == &uart5 && len == 1U);
+  assert(port == &uart1 && len == 1U);
   if (rx_read == rx_length) return false;
   *data = received[rx_read++];
   if (error_on_last_byte && rx_read == rx_length) {
-    ++uart5.rx_error_count;
+    ++uart1.rx_error_count;
     error_on_last_byte = false;
   }
   return true;
@@ -178,7 +178,7 @@ int main(void) {
 
   ready(false);
   assert(transmit_packet(&packet));
-  ++uart5.rx_drop_count;
+  ++uart1.rx_drop_count;
   lora_poll();
   assert(rak_tx_status == LORA_TX_ERROR);
 

@@ -35,7 +35,7 @@ for READY before starting a new session.
 
 ## Sampling, buffering, and power loss
 
-The existing 1 Hz `telemetry_tick()` prepares a record from a fresh usable fix.
+`telemetry_tick()` prepares one record per new 1 Hz GNSS epoch with a fresh usable fix.
 Only while `logging_enabled` is true does main copy that record into the
 logger's eight-record queue (two groups of four). Radio busy/failure does not
 prevent logging. Unusable/stale fixes still produce no logging record under

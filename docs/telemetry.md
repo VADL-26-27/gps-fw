@@ -1,21 +1,26 @@
 # GNSS to LoRa telemetry
 
-The foreground loop continually feeds UART1 bytes to `gps_stream_feed()` and
-services RAK replies with `lora_poll()`. TIM2 schedules one foreground tick per
-second. No mailbox access or radio operation runs in the timer ISR.
+The foreground loop continually feeds UART5 bytes to `gps_stream_feed()`,
+services RAK replies with `lora_poll()`, and calls `telemetry_tick()` on every
+pass. The GNSS outputs NAV-PVT at 1 Hz, and its epochs pace telemetry; there is
+no separate telemetry timer. No mailbox access or radio operation runs in an ISR.
 
-On each consumed tick, `telemetry_tick()` prepares `logPacket` and `rfPacket`
-from the latest usable fix. A checksum-valid NAV-PVT reporting an unusable fix
-stops records immediately. A missing or repeatedly replayed epoch becomes stale
-after `GPS_FIX_MAX_AGE_MS` (1500 ms). Without a fresh usable fix, the tick instead
-attempts to transmit the exact 13-byte ASCII message `NO LOCK FOUND`. It creates
-no flash record and leaves the last record/RF snapshot unchanged. This also
-covers startup with no GNSS bytes and a disconnected GNSS. When fresh valid fixes
-return, binary GPS transmission and eligible logging resume automatically.
-Time without usable UTC is represented by `unix_time_ms == 0`.
+`telemetry_tick()` acts once per new GNSS epoch, detected by a change in
+`currFix.sequence`. With a fresh usable fix it prepares `logPacket` and
+`rfPacket` and attempts an RF send. A checksum-valid NAV-PVT reporting an
+unusable fix stops records immediately. A missing or repeatedly replayed epoch
+becomes stale after `GPS_FIX_MAX_AGE_MS` (1500 ms). Without a fresh usable fix,
+it instead attempts to transmit the exact 13-byte ASCII message `NO LOCK FOUND`,
+at most once per `NO_LOCK_INTERVAL_MS` (1000 ms). It creates no flash record
+and leaves the last record/RF snapshot unchanged. This also covers startup with
+no GNSS bytes and a disconnected GNSS. A GNSS UART fault invalidates the current
+fix, so it is reported once as no-lock; an epoch discarded by a fault is not
+retried. When fresh valid fixes return, binary GPS transmission and eligible
+logging resume at the next epoch. Time without usable UTC is represented by
+`unix_time_ms == 0`.
 
 `currFix.sequence` counts accepted GNSS epochs. `logPacket.sequence` and
-`rfPacket.sequence` instead count prepared **1 Hz records** and match each other.
+`rfPacket.sequence` instead count prepared records and match each other.
 They restart at one after an MCU reset and wrap naturally at 32 bits.
 
 ## SPI logging
@@ -43,16 +48,13 @@ of four records asynchronously and verifies them through the flash driver.
 
 - `gnss`: valid/invalid/duplicate fix counts, framing/checksum errors, availability
   and the local millisecond time of the last new valid epoch.
-- `gnss_uart_fault_count`, `uart1.rx_error_count`, `uart1.rx_drop_count`.
+- `gnss_uart_fault_count`, `uart5.rx_error_count`, `uart5.rx_drop_count`.
 - `logging_enabled`, `logging_sample_count`, `logger_status`, `logger_stats`.
-- `telemetry_stats`: processed ticks, valid GPS records, total queued GPS/status
+- `telemetry_stats`: processed ticks (new epochs plus no-lock reports), valid GPS records, total queued GPS/status
   transmissions, and radio skip/failure reasons. `skipped_no_fix_count` and
   `skipped_stale_count` count skipped GPS records; those ticks now attempt status
   transmission. `no_lock_count` counts status ticks, and
   `no_lock_tx_queued_count` counts successfully queued status transmissions.
-- `timer2_ticks`, `timer2_coalesced_tick_count`: elapsed timer interrupts and ticks
-  merged because foreground processing had not yet consumed the previous flag.
-  Missed ticks are counted, not replayed as a burst of transmissions.
 - `rak_tx_status`, `rak_tx_confirmed_count`, `rak_error_count`,
   `rak_timeout_count`, `rak_last_response`.
 
@@ -65,7 +67,7 @@ monitor at 115200. Both radios use 915 MHz, SF12, 125 kHz bandwidth, CR4/8,
 eight-symbol preamble, and the private sync word.
 These SF12 settings take about three seconds per 44-byte transmission, so RF
 sends run slower than the 1 Hz logging schedule and busy skips are expected.
-The timer requests a GPS or no-lock transmission once per second, but sends
+Each new epoch (or no-lock report) requests a transmission, but it is sent
 only when the radio is configured and idle. Busy ticks are skipped instead of
 building a backlog. `rak_attempt_count` and `rak_tx_confirmed_count` count both
 GPS packets and no-lock status messages.

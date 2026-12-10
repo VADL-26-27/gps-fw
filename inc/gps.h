@@ -31,6 +31,9 @@ _Static_assert(sizeof(gps_fix_t) == 40, "Unexpected gps_fix_t size");
 typedef struct {
   uint64_t unix_time_ms; // Full UTC date/time, milliseconds since epoch
   gps_fix_t fix;
+  /* Live mailbox: GNSS epoch count, incremented by updateFix(); telemetry
+   * uses changes in it to detect new epochs. Snapshot (record): replaced by
+   * telemetry_tick() with the record number that is logged and transmitted. */
   uint32_t sequence;
   uint32_t crc;
 } gps_mailbox_t;
@@ -45,6 +48,7 @@ _Static_assert(sizeof(gps_transmit_t) == 44, "Unexpected gps_transmit_t size");
 
 bool validate_packet(const uint8_t *packet);
 void updateFix(const uint8_t *u_blox_packet, gps_mailbox_t *mailbox);
+/* CRC-32 (0xEDB88320) over the 52-byte flash layout of mailbox: timestamp,
+ * fix and sequence, little-endian. The crc field itself is excluded. */
 uint32_t calc_crc(const gps_mailbox_t *mailbox);
-void fillPayloads(gps_mailbox_t *mailbox, gps_transmit_t *rf);
 #endif // GPS_H_

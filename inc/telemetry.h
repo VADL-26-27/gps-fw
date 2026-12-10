@@ -2,10 +2,9 @@
 #define TELEMETRY_H_
 
 #include "gps_stream.h"
-#include "hardware.h"
 
 typedef struct {
-  uint32_t tick_count;
+  uint32_t tick_count; /* Calls that acted: new epochs plus no-lock reports. */
   uint32_t record_count;
   uint32_t skipped_no_fix_count;
   uint32_t skipped_stale_count;
@@ -19,12 +18,20 @@ typedef struct {
 
 extern volatile telemetry_stats_t telemetry_stats;
 
-/* Call once per consumed 1 Hz timer tick, from the main loop.
- * True means record/rf contain a new snapshot, ready for logging regardless
- * of whether RF could be queued. With absent/unusable/stale GNSS, attempts a
- * NO LOCK FOUND transmission and returns false, leaving both outputs unchanged
- * so main never enqueues a stale/no-lock record into the flash log.
- * Record sequences count these 1 Hz snapshots, independently of GNSS epochs.
+/* Minimum time between NO LOCK FOUND attempts while there is no fresh fix. */
+#define NO_LOCK_INTERVAL_MS 1000U
+
+/* Call on every main-loop pass, after the GNSS bytes have been fed.
+ * Acts once per new GNSS epoch (latest->sequence changed): with a fresh usable
+ * fix it takes a snapshot, attempts an RF send and returns true; record/rf then
+ * hold the new snapshot, ready for logging regardless of whether RF was queued.
+ * A new epoch that is not usable (e.g. discarded after a UART fault), and any
+ * call while the fix is not fresh, takes the no-lock path instead, at most once
+ * per NO_LOCK_INTERVAL_MS: it attempts a NO LOCK FOUND transmission, turns the
+ * status LED on and returns false, leaving both outputs unchanged so main never
+ * logs a stale/no-lock record. All other calls do nothing and return false.
+ * record->sequence numbers the snapshots (from 1); it replaces the GNSS epoch
+ * count copied from latest.
  */
 bool telemetry_tick(const gps_stream_t *stream, const gps_mailbox_t *latest,
                     uint32_t now, gps_mailbox_t *record, gps_transmit_t *rf);

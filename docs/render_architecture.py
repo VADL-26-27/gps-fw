@@ -10,7 +10,7 @@ im = Image.new('RGB', (W*SCALE, H*SCALE), '#ffffff')
 d = ImageDraw.Draw(im)
 svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}">',
        '<title>GPS board baremetal firmware architecture</title>',
-       '<desc>STM32F413 Cortex-M4 interrupt-assisted superloop. GNSS feeds a foreground parser and latest-fix mailbox. TIM2 schedules telemetry. Radio and flash logging progress independently through polled state machines.</desc>',
+       '<desc>STM32F413 Cortex-M4 interrupt-assisted superloop. GNSS feeds a foreground parser and latest-fix mailbox. New GNSS epochs drive telemetry. Radio and flash logging progress independently through polled state machines.</desc>',
        '<rect width="2000" height="1280" fill="white"/>']
 INK, MUTED, LINE = '#203342', '#526571', '#6c7e89'
 BLUE, ORANGE, GREEN = '#eaf2fa', '#fff4e5', '#edf5ef'
@@ -53,18 +53,18 @@ text(315,155,'STM32F413  •  Cortex-M4  •  CMSIS / direct register drivers  �
 
 box(330,195,450,90,'Boot & initialization',['Clocks → UARTs → SPI / logger → GNSS → LoRa'])
 box(830,195,350,90,'SysTick ISR • 1 ms',['now_ms(): freshness + timeouts'],ORANGE)
-box(1280,195,320,90,'TIM2 ISR • nominal 1 Hz',['Set pending flag; ticks coalesce'],ORANGE)
+box(1280,195,320,90,'SysTick ISR • 1 ms',['now_ms(): fix age, no-lock pacing'],ORANGE)
 
 rect(320,330,290,740,'#f6f8fa')
 text(340,353,'INTERRUPTS / I/O',19,bold=True)
 rect(650,330,1000,740,'white')
 text(675,353,'FOREGROUND  •  while (1)  •  polling state machines',20,bold=True)
 
-box(30,390,220,130,'Q43 GNSS',['UBX NAV-PVT','Default output: 10 Hz'])
-box(350,390,230,130,'USART1 IRQ',['RX ring buffer','115200 baud'],ORANGE)
+box(30,390,220,130,'Q43 GNSS',['UBX NAV-PVT','Output: 1 Hz'])
+box(350,390,230,130,'UART5 IRQ',['RX ring buffer','38400 baud'],ORANGE)
 box(690,390,280,150,'GNSS stream parser',['Frame + checksum checks','Usable 3D fix; new epoch','UART fault → invalidate'],BLUE)
 box(1020,400,200,130,'Latest fix',['currFix + age','Foreground-owned'],BLUE)
-box(1270,390,330,180,'Telemetry snapshot',['telemetry_tick()','Fresh fix: age < 1500 ms','Prepare logPacket + rfPacket','No fix: NO LOCK FOUND'],BLUE)
+box(1270,390,330,180,'Telemetry snapshot',['telemetry_tick(): once per new epoch','Fresh fix: age < 1500 ms','Prepare logPacket + rfPacket','No fix: NO LOCK FOUND, max 1/s'],BLUE)
 
 box(350,640,230,130,'SPI / DMA IRQs',['DMA2: RX S0 / TX S3','Completion / error flags'],ORANGE)
 box(1270,640,330,130,'LoRa state machine',['lora_poll(): configure / replies','Queue only when ready + idle','Busy tick → skip RF send'],BLUE)
@@ -83,7 +83,7 @@ path([(970,455),(1020,455)])
 path([(1220,455),(1270,455)])
 path([(1440,285),(1440,390)],True);text(1455,312,'take tick',16,MUTED)
 path([(1435,570),(1435,640)]);text(1450,604,'44 B GPS / 13 B status',17,MUTED)
-path([(1600,705),(1740,705)],both=True);text(1670,665,'UART5',17,MUTED,anchor='middle');text(1670,688,'IRQ + queues',15,MUTED,anchor='middle');text(1670,734,'115200 baud',15,MUTED,anchor='middle')
+path([(1600,705),(1740,705)],both=True);text(1670,665,'USART1',17,MUTED,anchor='middle');text(1670,688,'IRQ + queues',15,MUTED,anchor='middle');text(1670,734,'115200 baud',15,MUTED,anchor='middle')
 path([(1300,570),(1238,570),(1238,812),(1135,812),(1135,860)])
 text(1218,610,'Fresh record',17,MUTED,anchor='end');text(1218,635,'+ logging enabled',17,MUTED,anchor='end')
 path([(250,940),(350,940)],both=True);text(300,915,'UART',16,MUTED,anchor='middle')
@@ -101,8 +101,8 @@ text(675,1098,'Loop order: SPI → flash → logger → console → LoRa → GNS
 path([(35,1180),(115,1180)]);text(130,1180,'Data / commands',18,MUTED)
 path([(370,1180),(450,1180)],True);text(465,1180,'Interrupt handoff',18,MUTED)
 text(800,1180,'Radio busy / unavailable does not block eligible flash logging.',19,bold=True)
-text(35,1220,'Source: local baremetal branch • commit 3e608fc • src/main.c, timer.c, telemetry.c, gps_stream.c, lora.c, log.c, flash_mem.c',17,MUTED)
-text(35,1250,'Rates shown are configured intent: TIM2 assumes a 25 MHz input. LoRa sends may complete slower than the 1 Hz snapshot schedule.',17,MUTED)
+text(35,1220,'Source: local baremetal branch • src/main.c, timer.c, telemetry.c, gps_stream.c, lora.c, log.c, flash_mem.c',17,MUTED)
+text(35,1250,'Rates shown are configured intent: the GNSS must be set to 1 Hz NAV-PVT output. LoRa sends may complete slower than the 1 Hz snapshot schedule.',17,MUTED)
 
 svg.append('</svg>')
 (OUT/'baremetal-architecture.svg').write_text('\n'.join(svg),encoding='utf-8')

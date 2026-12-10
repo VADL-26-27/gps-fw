@@ -106,6 +106,9 @@ bool usart_write(usart_t *port, const uint8_t *data, uint32_t len) {
   return true;
 }
 
+/* Copies exactly len bytes from the RX ring buffer into data. All-or-nothing:
+ * returns false and reads nothing if fewer than len bytes are available.
+ */
 bool usart_read(usart_t *port, uint8_t *data, uint32_t len) {
   uint32_t primask = __get_PRIMASK();
   __disable_irq();

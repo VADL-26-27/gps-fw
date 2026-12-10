@@ -60,14 +60,14 @@ static void clear_reply(void) {
   discard_line = false;
   rak_last_response[0] = '\0';
   rak_rx_raw_count = 0U;
-  rx_errors = uart5.rx_error_count;
-  rx_drops = uart5.rx_drop_count;
+  rx_errors = uart1.rx_error_count;
+  rx_drops = uart1.rx_drop_count;
 }
 
 /* usart_write copies the command into its TX queue before returning. */
 static bool queue_command(const uint8_t *command, uint32_t length) {
   if (length >= sizeof(last_command) ||
-      !usart_write(&uart5, command, length)) {
+      !usart_write(&uart1, command, length)) {
     return false;
   }
   memcpy(last_command, command, length);
@@ -231,14 +231,14 @@ void lora_poll(void) {
   tx_done_pending = false;
   /* Bound work even if the UART is flooded. No waits for future bytes. */
   for (uint32_t budget = BUFFER_SIZE; budget != 0U; --budget) {
-    if (!usart_read(&uart5, &byte, 1U)) {
+    if (!usart_read(&uart1, &byte, 1U)) {
       break;
     }
     receive_byte(byte);
   }
 
   if (expecting_reply &&
-      (rx_errors != uart5.rx_error_count || rx_drops != uart5.rx_drop_count)) {
+      (rx_errors != uart1.rx_error_count || rx_drops != uart1.rx_drop_count)) {
     fail_radio(false);
   }
   if (tx_done_pending && state == RADIO_READY &&

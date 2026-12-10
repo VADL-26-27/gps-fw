@@ -23,6 +23,9 @@ typedef struct {
   uint32_t checksum_error_count;
   uint32_t framing_error_count;
   uint32_t skipped_message_count;
+  uint32_t nav_pvt_count; /* Checksum-valid NAV-PVT frames, with or without a fix */
+  uint32_t cfg_ack_count; /* UBX-ACK-ACK received for a UBX-CFG-VALSET */
+  uint32_t cfg_nak_count; /* UBX-ACK-NAK received for a UBX-CFG-VALSET */
 } gps_stream_t;
 
 void gps_stream_init(gps_stream_t *stream);

@@ -26,6 +26,93 @@ volatile uint32_t
 static uint32_t gnss_rx_errors;
 static uint32_t gnss_rx_drops;
 
+/* Time after boot (SysTick start) before the GNSS config is first sent,
+ * giving the module time to start up. */
+#define GNSS_CONFIG_DELAY_MS 150U
+/* How long to wait for the ACK before sending the config again. */
+#define GNSS_CONFIG_ACK_TIMEOUT_MS 500U
+/* Once configured, no NAV-PVT for this long means the module has probably
+ * reset (e.g. brownout) and lost its RAM config: send it again. */
+#define GNSS_NAV_PVT_SILENCE_MS 3000U
+
+typedef enum {
+  GNSS_CONFIG_WAIT_BOOT, /* before GNSS_CONFIG_DELAY_MS */
+  GNSS_CONFIG_SEND,      /* send when the UART5 TX buffer has room */
+  GNSS_CONFIG_WAIT_ACK,  /* sent; waiting for ACK, NAK or timeout */
+  GNSS_CONFIG_DONE       /* ACK received; watching for NAV-PVT silence */
+} gnss_config_state_t;
+
+/* Debugger-visible status of the GNSS configuration. */
+volatile gnss_config_state_t gnss_config_state = GNSS_CONFIG_WAIT_BOOT;
+volatile uint32_t gnss_config_attempts; /* configs sent */
+volatile uint32_t gnss_config_naks;     /* attempts answered with a NAK */
+volatile uint32_t gnss_config_timeouts; /* attempts with no answer in time */
+volatile uint32_t gnss_config_silence_resends; /* reconfigs after NAV-PVT stopped */
+static uint32_t gnss_config_sent_ms;
+static uint32_t gnss_acks_at_send, gnss_naks_at_send;
+static uint32_t gnss_nav_pvt_seen;    /* gnss.nav_pvt_count last observed */
+static uint32_t gnss_nav_pvt_seen_ms; /* when it last changed (or DONE began) */
+
+/* Sends the NAV-PVT config GNSS_CONFIG_DELAY_MS after boot and repeats it
+ * every GNSS_CONFIG_ACK_TIMEOUT_MS, or straight after a NAK, until the module
+ * ACKs it. Once configured, if no NAV-PVT (fix or not) arrives for
+ * GNSS_NAV_PVT_SILENCE_MS, the module is assumed to have reset and lost its
+ * RAM config, so it is sent again. Non-blocking; call every main-loop pass.
+ * ACK/NAK and NAV-PVT are detected by the GNSS parser in poll_gnss().
+ */
+static void configure_gnss(void) {
+  uint32_t now = now_ms();
+  switch (gnss_config_state) {
+  case GNSS_CONFIG_WAIT_BOOT:
+    if (now >= GNSS_CONFIG_DELAY_MS) {
+      gnss_config_state = GNSS_CONFIG_SEND;
+    }
+    break;
+
+  case GNSS_CONFIG_SEND:
+    if (usart_write(&uart5, ubx_cfg_nav_pvt_ram,
+                    (uint32_t)sizeof(ubx_cfg_nav_pvt_ram))) {
+      ++gnss_config_attempts;
+      gnss_config_sent_ms = now;
+      /* Only an ACK/NAK counted after this point answers this attempt. */
+      gnss_acks_at_send = gnss.cfg_ack_count;
+      gnss_naks_at_send = gnss.cfg_nak_count;
+      gnss_config_state = GNSS_CONFIG_WAIT_ACK;
+    }
+    break;
+
+  case GNSS_CONFIG_WAIT_ACK:
+    if (gnss.cfg_ack_count != gnss_acks_at_send) {
+      /* Start the silence timer now, so NAV-PVT has the full window to start. */
+      gnss_nav_pvt_seen = gnss.nav_pvt_count;
+      gnss_nav_pvt_seen_ms = now;
+      gnss_config_state = GNSS_CONFIG_DONE;
+    } else if (gnss.cfg_nak_count != gnss_naks_at_send) {
+      ++gnss_config_naks;
+      gnss_config_state = GNSS_CONFIG_SEND;
+    } else if ((uint32_t)(now - gnss_config_sent_ms) >=
+               GNSS_CONFIG_ACK_TIMEOUT_MS) {
+      ++gnss_config_timeouts;
+      gnss_config_state = GNSS_CONFIG_SEND;
+    }
+    break;
+
+  case GNSS_CONFIG_DONE:
+    if (gnss.nav_pvt_count != gnss_nav_pvt_seen) {
+      gnss_nav_pvt_seen = gnss.nav_pvt_count;
+      gnss_nav_pvt_seen_ms = now;
+    } else if ((uint32_t)(now - gnss_nav_pvt_seen_ms) >=
+               GNSS_NAV_PVT_SILENCE_MS) {
+      ++gnss_config_silence_resends;
+      gnss_config_state = GNSS_CONFIG_SEND;
+    }
+    break;
+
+  default:
+    break;
+  }
+}
+
 static bool gnss_uart_fault(void) {
   if (gnss_rx_errors == uart5.rx_error_count &&
       gnss_rx_drops == uart5.rx_drop_count) {
@@ -78,6 +165,7 @@ int main(void) {
     logging_control_poll();
     lora_poll();
 
+    configure_gnss();
     poll_gnss();
 
     if (telemetry_tick(&gnss, &currFix, now_ms(), &logPacket, &rfPacket)) {

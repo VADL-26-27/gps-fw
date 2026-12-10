@@ -46,6 +46,12 @@ typedef struct {
 _Static_assert(sizeof(gps_mailbox_t) == 56, "Unexpected gps_mailbox_t size");
 _Static_assert(sizeof(gps_transmit_t) == 44, "Unexpected gps_transmit_t size");
 
+/* UBX-CFG-VALSET (RAM layer): UART1 NMEA output off, UBX output on, NAV-PVT
+ * once per navigation epoch. RAM only, so it must be sent after every boot. */
+extern const uint8_t ubx_cfg_nav_pvt_ram[27];
+/* UBX-ACK-ACK the module returns when it accepts ubx_cfg_nav_pvt_ram. */
+extern const uint8_t ubx_cfg_nav_pvt_ram_ack[10];
+
 bool validate_packet(const uint8_t *packet);
 void updateFix(const uint8_t *u_blox_packet, gps_mailbox_t *mailbox);
 /* CRC-32 (0xEDB88320) over the 52-byte flash layout of mailbox: timestamp,

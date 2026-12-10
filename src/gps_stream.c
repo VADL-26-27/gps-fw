@@ -21,13 +21,15 @@ static void discard_prefix(gps_stream_t *stream, uint32_t count) {
   memmove(stream->packet, stream->packet + count, stream->used);
 }
 
-static bool checksum_valid(const uint8_t *packet) {
+/* UBX Fletcher-8 checksum of a complete frame of total bytes: computed over
+ * class, ID, length and payload, compared with the last two bytes. */
+static bool checksum_valid(const uint8_t *frame, uint32_t total) {
   uint8_t a = 0U, b = 0U;
-  for (uint32_t i = 2U; i < PACKET_SIZE - 2U; ++i) {
-    a = (uint8_t)(a + packet[i]);
+  for (uint32_t i = 2U; i < total - 2U; ++i) {
+    a = (uint8_t)(a + frame[i]);
     b = (uint8_t)(b + a);
   }
-  return packet[98] == a && packet[99] == b;
+  return frame[total - 2U] == a && frame[total - 1U] == b;
 }
 
 /* Feeds one byte from the GNSS UART. Returns true only on the byte that
@@ -82,6 +84,29 @@ bool gps_stream_feed(gps_stream_t *stream, uint8_t byte, uint32_t now,
       discard_prefix(stream, 1U);
       continue;
     }
+    if (p[2] == 0x05U && payload_length == 2U) {
+      /* UBX-ACK-ACK (ID 0x01) / UBX-ACK-NAK (ID 0x00): 10 bytes, short enough
+       * to buffer and check, unlike other messages which are skipped unread.
+       * Payload = class/ID of the message being acknowledged.
+       */
+      if (stream->used < 10U) {
+        return false;
+      }
+      if (!checksum_valid(p, 10U)) {
+        ++stream->checksum_error_count;
+        discard_prefix(stream, 1U);
+        continue;
+      }
+      if (p[6] == 0x06U && p[7] == 0x8AU && p[3] == 0x01U) {
+        ++stream->cfg_ack_count; /* CFG-VALSET accepted */
+      } else if (p[6] == 0x06U && p[7] == 0x8AU && p[3] == 0x00U) {
+        ++stream->cfg_nak_count; /* CFG-VALSET rejected */
+      } else {
+        ++stream->skipped_message_count; /* ACK/NAK for something else */
+      }
+      discard_prefix(stream, 10U);
+      continue;
+    }
     if (p[2] != 1U || p[3] != 7U) {
       /* Respect other UBX message lengths, including frames > our buffer.
        * Their payload must not be mistaken for a NAV-PVT header.
@@ -99,12 +124,13 @@ bool gps_stream_feed(gps_stream_t *stream, uint8_t byte, uint32_t now,
     if (stream->used < PACKET_SIZE) {
       return false;
     }
-    if (!checksum_valid(p)) {
+    if (!checksum_valid(p, PACKET_SIZE)) {
       ++stream->checksum_error_count;
       discard_prefix(stream, 1U);
       continue;
     }
     stream->used = 0U;
+    ++stream->nav_pvt_count; /* the module is outputting NAV-PVT, fix or not */
     if (!validate_packet(p)) {
       ++stream->invalid_fix_count;
       stream->fix_available = false;

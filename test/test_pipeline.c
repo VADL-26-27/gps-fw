@@ -75,6 +75,50 @@ static void test_stream(void) {
   assert(s.skipped_message_count == 1);
   assert(feed(&s, &box, next, sizeof(next), 3) == 1);
 
+  /* ACK/NAK for CFG-VALSET are counted; one split across calls still counts,
+   * and a NAV-PVT straight after an ACK is not lost. */
+  gps_stream_init(&s); memset(&box, 0, sizeof(box));
+  assert(feed(&s, &box, ubx_cfg_nav_pvt_ram_ack, 4, 0) == 0);
+  assert(feed(&s, &box, ubx_cfg_nav_pvt_ram_ack + 4, 6, 0) == 0);
+  assert(s.cfg_ack_count == 1 && s.cfg_nak_count == 0);
+  const uint8_t nak[10] = {0xB5, 0x62, 0x05, 0x00, 0x02, 0x00,
+                           0x06, 0x8A, 0x97, 0xBC};
+  feed(&s, &box, nak, sizeof(nak), 0);
+  assert(s.cfg_ack_count == 1 && s.cfg_nak_count == 1);
+  assert(s.skipped_message_count == 0 && s.checksum_error_count == 0);
+  uint8_t ack_then_fix[10 + PACKET_SIZE];
+  memcpy(ack_then_fix, ubx_cfg_nav_pvt_ram_ack, 10);
+  memcpy(ack_then_fix + 10, p, PACKET_SIZE);
+  assert(feed(&s, &box, ack_then_fix, sizeof(ack_then_fix), 0) == 1);
+  assert(s.cfg_ack_count == 2);
+  /* An ACK for a different message is skipped, not counted as ours. */
+  const uint8_t other_ack[10] = {0xB5, 0x62, 0x05, 0x01, 0x02, 0x00,
+                                 0x06, 0x8B, 0x99, 0xC2};
+  feed(&s, &box, other_ack, sizeof(other_ack), 0);
+  assert(s.cfg_ack_count == 2 && s.skipped_message_count == 1);
+  /* A corrupted ACK is rejected by its checksum. */
+  uint8_t bad_ack[10];
+  memcpy(bad_ack, ubx_cfg_nav_pvt_ram_ack, 10);
+  bad_ack[7] ^= 1;
+  feed(&s, &box, bad_ack, sizeof(bad_ack), 0);
+  assert(s.cfg_ack_count == 2 && s.checksum_error_count == 1);
+
+  /* nav_pvt_count counts every checksum-valid NAV-PVT, with or without a fix
+   * and including duplicates, but not corrupted frames or other messages. */
+  gps_stream_init(&s); memset(&box, 0, sizeof(box));
+  assert(feed(&s, &box, p, sizeof(p), 0) == 1 && s.nav_pvt_count == 1);
+  feed(&s, &box, p, sizeof(p), 1);               /* duplicate iTOW */
+  assert(s.nav_pvt_count == 2 && s.duplicate_fix_count == 1);
+  frame(next, 1100); next[26] = 0; checksum(next); /* fixType 0: no fix */
+  feed(&s, &box, next, sizeof(next), 2);
+  assert(s.nav_pvt_count == 3 && s.invalid_fix_count == 1);
+  next[50] ^= 1;                                  /* corrupted */
+  feed(&s, &box, next, sizeof(next), 3);
+  assert(s.nav_pvt_count == 3 && s.checksum_error_count == 1);
+  feed(&s, &box, ubx_cfg_nav_pvt_ram_ack, 10, 4);
+  assert(s.nav_pvt_count == 3);
+  frame(next, 1100); /* restore: later tests reuse next */
+
   /* Dropped or inserted payload/checksum bytes must not lose the next fix. */
   for (unsigned cut = 6; cut < PACKET_SIZE; ++cut) {
     gps_stream_init(&s); memset(&box, 0, sizeof(box));

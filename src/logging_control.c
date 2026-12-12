@@ -45,6 +45,9 @@ static void execute_command(void) {
   } else if (strcmp(command, "LOG_STATUS") == 0) {
     reply = logger_status_reply();
   }
+  else if (strcmp(command, "VERSION") == 0) {
+    reply = "Version: subscale-gps-firmware";
+  }
 }
 
 void logging_control_poll(void) {

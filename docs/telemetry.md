@@ -105,3 +105,25 @@ and `NO LOCK FOUND` is received after the freshness timeout, then reconnect to
 verify automatic GPS/logging recovery. Temporarily remove radio availability to check that
 records continue preparing while RF skip counters increase. No hardware test is
 performed by the host tests in `test/`.
+
+## Log the Heltec receiver over USB
+
+Close the Arduino serial monitor, connect the Heltec, and run these commands
+from the repository root. Replace the example port with the one listed for
+your receiver.
+
+```sh
+python3 -m pip install pyserial
+python3 -m serial.tools.list_ports
+python3 scripts/lora_log.py /dev/cu.usbserial-0001
+```
+
+The script uses 115200 baud and creates `lora_YYYYMMDD_HHMMSS.csv` in the
+current directory. Use `-o data/flight.csv` to choose a new file. Existing
+files are never overwritten. Press Ctrl+C to stop.
+
+Every line appears on the console. Each complete four-line fix, including
+duplicates, is flushed immediately to CSV. `received_utc` is the computer's
+UTC time when it read the sequence line. `i_tow_ms` is GNSS time of week.
+Startup messages, no-lock reports, errors, sequence warnings and receiver
+counters appear only on the console.
